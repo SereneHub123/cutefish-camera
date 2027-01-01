@@ -156,10 +156,10 @@ recent-capture button.
   videos, names new files, reads AVI durations and formats sizes and times
   for the recent-capture button and settings.
 - **UI** (`src/camera_page.*`, `src/widgets.*`, `src/style.*`): a single
-  page with a frosted header, a rounded viewfinder card (grid overlay,
-  badges, countdown, flash) and a control dock (recent capture, shutter,
-  mirror, grid, timer). The header and design patterns are adapted from
-  Cutefish Clock.
+  page with a frosted header, a rounded viewfinder card (optional grid
+  overlay, countdown and flash while active) and a control dock (recent
+  capture, shutter, mirror, grid, timer). The header and design patterns are
+  adapted from Cutefish Clock.
 
 ## Third-party notices
 
