@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Name=Camera
+Comment=Take photos and record videos
+Exec=cutefish-camera
+Icon=cutefish-camera
+Terminal=false
+Type=Application
+Categories=Graphics;Photography;AudioVideo;Video;
+Keywords=Camera;Photo;Picture;Video;Webcam;Capture;
+StartupNotify=true
