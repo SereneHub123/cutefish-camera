@@ -302,7 +302,7 @@ void CameraWindow::buildMainMenu()
         capture->setItemChecked(row, video);
         capture->addSeparator();
 
-        row = capture->addItem(tr("Mirror Preview"), [this] {
+        row = capture->addItem(tr("Mirror Preview and Photos"), [this] {
             if (m_page)
                 m_page->toggleMirror();
         });

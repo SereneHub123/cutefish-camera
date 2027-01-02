@@ -337,6 +337,35 @@ void testImageopsJpeg()
 }
 
 // ---------------------------------------------------------------------------
+// 3. imageops: horizontal mirroring for mirrored photos.
+
+void testImageopsMirror()
+{
+    const cutefish::ui::Bitmap expected = testBitmap(8, 4);
+    cutefish::ui::Bitmap actual = testBitmap(8, 4);
+    CHECK(!expected.isNull());
+    CHECK(!actual.isNull());
+    if (expected.isNull() || actual.isNull())
+        return;
+
+    cameraapp::mirrorHorizontally(actual);
+    for (int y = 0; y < actual.height(); ++y) {
+        for (int x = 0; x < actual.width(); ++x)
+            CHECK(actual.pixel(x, y) == expected.pixel(actual.width() - 1 - x, y));
+    }
+
+    cameraapp::mirrorHorizontally(actual);
+    for (int y = 0; y < actual.height(); ++y) {
+        for (int x = 0; x < actual.width(); ++x)
+            CHECK(actual.pixel(x, y) == expected.pixel(x, y));
+    }
+
+    cutefish::ui::Bitmap empty;
+    cameraapp::mirrorHorizontally(empty);
+    CHECK(empty.isNull());
+}
+
+// ---------------------------------------------------------------------------
 // 4. AviWriter: layout of the RIFF/AVI file and its idx1 index.
 
 void testAviWriter()
@@ -696,6 +725,7 @@ int main()
     const TestCase tests[] = {
         {"imageops/yuv", testImageopsYuv},
         {"imageops/jpeg", testImageopsJpeg},
+        {"imageops/mirror", testImageopsMirror},
         {"aviwriter/layout", testAviWriter},
         {"library/formatting", testLibraryFormatting},
         {"library/files", testLibraryFiles},

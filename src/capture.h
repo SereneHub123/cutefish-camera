@@ -88,8 +88,8 @@ public:
     void requestPhoto(const std::string& path);
     void startRecording(const std::string& path);
     void stopRecording();
-    // Mirrors preview frames left to right; saved photos and videos stay as
-    // the camera saw them.
+    // Mirrors preview frames and saved photos left to right; recordings stay
+    // as the camera saw them.
     void setMirrorPreview(bool mirrored) { m_mirrorPreview.store(mirrored); }
     bool mirrorPreview() const { return m_mirrorPreview.load(); }
     // JPEG quality for the next still, 1..100; takes effect without reopening.

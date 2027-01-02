@@ -440,7 +440,7 @@ public:
         recent = addChild<ThumbnailButton>("image");
         shutter = addChild<ShutterButton>(window, 58);
         shutter->setName("camera:shutter");
-        mirror = addChild<ToolButton>("flip", tr("Mirror preview"), "camera:mirror");
+        mirror = addChild<ToolButton>("flip", tr("Mirror preview and photos"), "camera:mirror");
         grid = addChild<ToolButton>("grid", tr("Grid lines"), "camera:grid");
         timer = addChild<ToolButton>("timer", tr("Timer: Off"), "camera:timer");
     }

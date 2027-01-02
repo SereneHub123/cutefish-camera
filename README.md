@@ -17,8 +17,8 @@ there is none yet, the captures folder.
 - Photo and Video modes, chosen with the pill switch in the header.
 - Countdown timer: off, 3 seconds or 10 seconds. The viewfinder shows the
   remaining seconds, and the shutter can be pressed again to cancel.
-- Mirror preview: flips the preview only; saved photos and videos stay as the
-  camera saw them.
+- Mirror: flips the preview and saved photos left to right. Recorded videos
+  stay as the camera saw them.
 - Grid lines over the viewfinder.
 - Switch camera between the detected V4L2 capture devices with the header
   button (shown when there is more than one camera).
@@ -107,7 +107,7 @@ Settings keys used in `camera.conf`: `Storage/Folder`, `Storage/PhotoQuality`,
 | --- | --- |
 | `Space` | Shutter: take a photo, start or stop a recording, or cancel a running countdown |
 | `Esc` | Cancel the countdown, or stop a recording |
-| `M` | Toggle mirror preview |
+| `M` | Toggle mirror preview and photos |
 | `G` | Toggle grid lines |
 | `T` | Cycle the timer: off, 3 seconds, 10 seconds |
 | `C` | Switch camera |

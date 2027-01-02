@@ -30,6 +30,9 @@ bool writeFile(const std::string& path, std::string_view bytes);
 bool isJpeg(std::string_view bytes);
 std::string_view trimJpeg(std::string_view bytes);
 
+// Flips a Bitmap left to right in place.
+void mirrorHorizontally(cutefish::ui::Bitmap& bitmap);
+
 // The MIME type / human format of a V4L2 fourcc, such as "MJPG" or "YUYV".
 std::string fourccName(uint32_t fourcc);
 

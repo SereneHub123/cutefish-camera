@@ -643,6 +643,8 @@ Bitmap CaptureSession::averagedPhotoFrame() const
             out[x * 4 + 3] = 255;
         }
     }
+    if (m_mirrorPreview.load())
+        mirrorHorizontally(bitmap);
     return bitmap;
 }
 

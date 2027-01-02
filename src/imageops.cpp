@@ -136,6 +136,17 @@ std::string_view trimJpeg(std::string_view bytes)
     return {};
 }
 
+void mirrorHorizontally(Bitmap& bitmap)
+{
+    if (bitmap.isNull())
+        return;
+    const int width = bitmap.width();
+    for (int y = 0; y < bitmap.height(); ++y) {
+        uint32_t* row = reinterpret_cast<uint32_t*>(bitmap.scanLine(y));
+        std::reverse(row, row + width);
+    }
+}
+
 std::string fourccName(uint32_t fourcc)
 {
     std::string name(4, ' ');
