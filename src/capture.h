@@ -166,6 +166,10 @@ private:
     bool m_notifyPending = false;
     std::vector<std::shared_ptr<PreviewFrame>> m_recycleFrames;
     std::chrono::steady_clock::time_point m_lastPreview;
+    // Previous denoised preview, kept for temporal noise reduction.
+    std::vector<uint32_t> m_previewHistory;
+    int m_previewHistoryWidth = 0;
+    int m_previewHistoryHeight = 0;
 
     // Capture requests shared with the loop.
     std::mutex m_commandMutex;

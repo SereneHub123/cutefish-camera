@@ -44,6 +44,17 @@ constexpr size_t kBufferCount = 4;
 constexpr int kPhotoBurstFrames = 6;
 constexpr int kPhotoBurstMinFrames = 2;
 constexpr auto kPhotoBurstDuration = std::chrono::milliseconds(260);
+// Preview temporal denoise: still pixels keep most of the previous smoothed
+// value, while pixels that changed enough follow the new frame immediately so
+// movement does not leave a trail.
+constexpr int kDenoiseNewWeight = 76; // out of 256, about 0.30
+constexpr int kDenoiseQuiet = 18;     // luma difference treated as noise
+constexpr int kDenoiseMoving = 56;    // luma difference where the new frame wins
+
+inline int lumaOf(uint32_t pixel)
+{
+    return (54 * int((pixel >> 16) & 0xFF) + 183 * int((pixel >> 8) & 0xFF) + 19 * int(pixel & 0xFF)) >> 8;
+}
 
 bool isYuvFormat(uint32_t format)
 {
@@ -308,6 +319,9 @@ bool CaptureSession::open(const CameraInfo& camera, SessionOptions options, std:
     m_photoHeight = 0;
     m_photoFrames = 0;
     m_photoStart = {};
+    m_previewHistory.clear();
+    m_previewHistoryWidth = 0;
+    m_previewHistoryHeight = 0;
 
     std::string failure;
     if (!openV4l2(camera, &failure)) {
@@ -338,6 +352,9 @@ void CaptureSession::close()
     m_photoHeight = 0;
     m_photoFrames = 0;
     m_photoStart = {};
+    m_previewHistory.clear();
+    m_previewHistoryWidth = 0;
+    m_previewHistoryHeight = 0;
     {
         std::lock_guard lock(m_commandMutex);
         m_photoQueue.clear();
@@ -564,17 +581,53 @@ void CaptureSession::publishPreview(const Bitmap& bitmap, uint64_t sequence)
         if (m_recycleFrames.size() < 3)
             m_recycleFrames.push_back(frame);
     }
-    frame->width = bitmap.width();
-    frame->height = bitmap.height();
+    const int width = bitmap.width();
+    const int height = bitmap.height();
+    frame->width = width;
+    frame->height = height;
     frame->sequence = sequence;
-    const size_t count = size_t(frame->width) * size_t(frame->height);
+    const size_t count = size_t(width) * size_t(height);
     frame->pixels.resize(count);
+    const bool historyValid = m_previewHistoryWidth == width && m_previewHistoryHeight == height &&
+                              m_previewHistory.size() == count;
+    if (!historyValid) {
+        m_previewHistory.resize(count);
+        m_previewHistoryWidth = width;
+        m_previewHistoryHeight = height;
+    }
     const bool mirror = m_mirrorPreview.load();
-    for (int y = 0; y < bitmap.height(); ++y) {
-        uint32_t* out = frame->pixels.data() + size_t(y) * size_t(frame->width);
-        std::memcpy(out, bitmap.constScanLine(y), size_t(frame->width) * sizeof(uint32_t));
+    for (int y = 0; y < height; ++y) {
+        uint32_t* out = frame->pixels.data() + size_t(y) * size_t(width);
+        uint32_t* history = m_previewHistory.data() + size_t(y) * size_t(width);
+        const auto* source = reinterpret_cast<const uint32_t*>(bitmap.constScanLine(y));
+        if (!historyValid) {
+            std::memcpy(history, source, size_t(width) * sizeof(uint32_t));
+            std::memcpy(out, source, size_t(width) * sizeof(uint32_t));
+        } else {
+            for (int x = 0; x < width; ++x) {
+                const uint32_t current = source[x];
+                const uint32_t previous = history[x];
+                int difference = lumaOf(current) - lumaOf(previous);
+                if (difference < 0)
+                    difference = -difference;
+                int weight = kDenoiseNewWeight;
+                if (difference >= kDenoiseMoving) {
+                    weight = 256;
+                } else if (difference > kDenoiseQuiet) {
+                    weight += (difference - kDenoiseQuiet) * (256 - kDenoiseNewWeight) /
+                              (kDenoiseMoving - kDenoiseQuiet);
+                }
+                const int keep = 256 - weight;
+                const int r = (int((previous >> 16) & 0xFF) * keep + int((current >> 16) & 0xFF) * weight + 128) >> 8;
+                const int g = (int((previous >> 8) & 0xFF) * keep + int((current >> 8) & 0xFF) * weight + 128) >> 8;
+                const int b = (int(previous & 0xFF) * keep + int(current & 0xFF) * weight + 128) >> 8;
+                const uint32_t smoothed = 0xFF000000u | (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
+                history[x] = smoothed;
+                out[x] = smoothed;
+            }
+        }
         if (mirror)
-            std::reverse(out, out + frame->width);
+            std::reverse(out, out + width);
     }
     bool notify = false;
     {

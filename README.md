@@ -126,12 +126,15 @@ recent-capture button.
   enumerates only nodes that can capture and stream a supported format.
 - **Preview path**: MJPEG frames are decoded once by the toolkit and drawn
   scaled by the `ImageView`; packed YUV frames are converted directly.
-  Preview frames are published at most 15 times a second (every camera frame
-  is still used while a photo or recording is being captured) and copied into
-  a `PreviewFrame` for the UI thread. Only the newest frame is kept:
-  publishing replaces any undelivered frame and posts one notification to the
-  event loop, so the UI never queues up stale previews. Three frame buffers
-  are reused rather than allocated per frame.
+  A light temporal denoiser blends each preview pixel with the previous
+  denoised preview when the scene is still, and follows the new frame when a
+  pixel changes enough that it is movement rather than noise. Preview frames
+  are published at most 15 times a second (every camera frame is still used
+  while a photo or recording is being captured) and copied into a
+  `PreviewFrame` for the UI thread. Only the newest frame is kept: publishing
+  replaces any undelivered frame and posts one notification to the event
+  loop, so the UI never queues up stale previews. Three frame buffers are
+  reused rather than allocated per frame.
 - **Stills**: a photo request is queued to the capture thread. A short burst
   of consecutive full-resolution frames (up to six frames, around 200 ms) is
   averaged to cancel sensor noise, then encoded as JPEG at the configured
