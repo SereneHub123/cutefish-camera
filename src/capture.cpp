@@ -38,6 +38,12 @@ constexpr int kPreviewMaxHeight = 576;
 // recording untouched.
 constexpr auto kPreviewInterval = std::chrono::milliseconds(66);
 constexpr size_t kBufferCount = 4;
+// A still is the average of a short burst of frames. Sensor noise changes
+// every frame while the scene stays put, so averaging cleans up the grain
+// without touching edges in the scene.
+constexpr int kPhotoBurstFrames = 6;
+constexpr int kPhotoBurstMinFrames = 2;
+constexpr auto kPhotoBurstDuration = std::chrono::milliseconds(260);
 
 bool isYuvFormat(uint32_t format)
 {
@@ -296,6 +302,12 @@ bool CaptureSession::open(const CameraInfo& camera, SessionOptions options, std:
     m_avi.reset();
     m_recycleFrames.clear();
     m_lastPreview = {};
+    m_photoBatch.clear();
+    m_photoAccum.clear();
+    m_photoWidth = 0;
+    m_photoHeight = 0;
+    m_photoFrames = 0;
+    m_photoStart = {};
 
     std::string failure;
     if (!openV4l2(camera, &failure)) {
@@ -320,6 +332,12 @@ void CaptureSession::close()
     m_avi.reset();
     m_recycleFrames.clear();
     m_lastPreview = {};
+    m_photoBatch.clear();
+    m_photoAccum.clear();
+    m_photoWidth = 0;
+    m_photoHeight = 0;
+    m_photoFrames = 0;
+    m_photoStart = {};
     {
         std::lock_guard lock(m_commandMutex);
         m_photoQueue.clear();
@@ -585,8 +603,47 @@ void CaptureSession::deliverFrame()
 
 bool CaptureSession::hasCaptureRequests()
 {
+    if (!m_photoBatch.empty())
+        return true;
     std::lock_guard lock(m_commandMutex);
     return !m_photoQueue.empty() || m_recordStartRequested;
+}
+
+void CaptureSession::accumulatePhotoFrame(const Bitmap& frame)
+{
+    const int width = frame.width();
+    const int height = frame.height();
+    for (int y = 0; y < height; ++y) {
+        const uint8_t* in = frame.constScanLine(y);
+        uint16_t* out = m_photoAccum.data() + size_t(y) * size_t(width) * 3;
+        for (int x = 0; x < width; ++x) {
+            out[x * 3 + 0] += in[x * 4 + 2]; // R
+            out[x * 3 + 1] += in[x * 4 + 1]; // G
+            out[x * 3 + 2] += in[x * 4 + 0]; // B
+        }
+    }
+}
+
+Bitmap CaptureSession::averagedPhotoFrame() const
+{
+    if (m_photoFrames <= 0 || m_photoWidth <= 0 || m_photoHeight <= 0 || m_photoAccum.empty())
+        return {};
+    Bitmap bitmap(m_photoWidth, m_photoHeight, Bitmap::Format::Argb32Premultiplied);
+    if (bitmap.isNull())
+        return {};
+    const uint16_t half = uint16_t(m_photoFrames / 2);
+    const uint16_t count = uint16_t(m_photoFrames);
+    for (int y = 0; y < m_photoHeight; ++y) {
+        const uint16_t* in = m_photoAccum.data() + size_t(y) * size_t(m_photoWidth) * 3;
+        uint8_t* out = bitmap.scanLine(y);
+        for (int x = 0; x < m_photoWidth; ++x) {
+            out[x * 4 + 2] = uint8_t((in[x * 3 + 0] + half) / count); // R
+            out[x * 4 + 1] = uint8_t((in[x * 3 + 1] + half) / count); // G
+            out[x * 4 + 0] = uint8_t((in[x * 3 + 2] + half) / count); // B
+            out[x * 4 + 3] = 255;
+        }
+    }
+    return bitmap;
 }
 
 void CaptureSession::fail(const std::string& message)
@@ -746,32 +803,57 @@ void CaptureSession::handleCaptures(FullFn fullFrame, std::string_view rawJpeg)
 {
     std::optional<Bitmap> full;
 
-    // Stills: one JPEG per queued path, from the frame nearest the click.
-    std::vector<std::string> photos;
+    // Stills: average a short burst of frames so sensor noise averages out,
+    // then write one JPEG per queued path.
     {
         std::lock_guard lock(m_commandMutex);
         while (!m_photoQueue.empty()) {
-            photos.push_back(std::move(m_photoQueue.front()));
+            m_photoBatch.push_back(std::move(m_photoQueue.front()));
             m_photoQueue.pop_front();
         }
     }
-    if (!photos.empty()) {
+    if (!m_photoBatch.empty()) {
         if (!full)
             full = fullFrame();
-        std::string jpeg;
-        if (!full->isNull())
-            jpeg = encodeJpeg(*full, m_photoQuality.load());
-        for (const std::string& path : photos) {
-            if (jpeg.empty() || !writeFile(path, jpeg)) {
-                post([this, path] {
-                    if (onCaptureError)
-                        onCaptureError(path, "Could not save the photo. Check that the folder is writable and has space.");
-                });
-            } else {
-                post([this, path] {
-                    if (onPhotoSaved)
-                        onPhotoSaved(path);
-                });
+        if (!full->isNull()) {
+            const int width = full->width();
+            const int height = full->height();
+            if (m_photoFrames == 0 || width != m_photoWidth || height != m_photoHeight) {
+                m_photoWidth = width;
+                m_photoHeight = height;
+                m_photoFrames = 0;
+                m_photoStart = std::chrono::steady_clock::now();
+                m_photoAccum.assign(size_t(width) * size_t(height) * 3, 0);
+            }
+            accumulatePhotoFrame(*full);
+            ++m_photoFrames;
+            const auto elapsed = std::chrono::steady_clock::now() - m_photoStart;
+            const bool done = m_photoFrames >= kPhotoBurstFrames ||
+                              (m_photoFrames >= kPhotoBurstMinFrames && elapsed >= kPhotoBurstDuration);
+            if (done) {
+                const Bitmap averaged = averagedPhotoFrame();
+                const std::vector<std::string> photos = std::move(m_photoBatch);
+                m_photoBatch.clear();
+                m_photoFrames = 0;
+                m_photoWidth = 0;
+                m_photoHeight = 0;
+                m_photoAccum.clear();
+                std::string jpeg;
+                if (!averaged.isNull())
+                    jpeg = encodeJpeg(averaged, m_photoQuality.load());
+                for (const std::string& path : photos) {
+                    if (jpeg.empty() || !writeFile(path, jpeg)) {
+                        post([this, path] {
+                            if (onCaptureError)
+                                onCaptureError(path, "Could not save the photo. Check that the folder is writable and has space.");
+                        });
+                    } else {
+                        post([this, path] {
+                            if (onPhotoSaved)
+                                onPhotoSaved(path);
+                        });
+                    }
+                }
             }
         }
     }

@@ -132,10 +132,11 @@ recent-capture button.
   publishing replaces any undelivered frame and posts one notification to the
   event loop, so the UI never queues up stale previews. Three frame buffers
   are reused rather than allocated per frame.
-- **Stills**: a photo request is queued to the capture thread. The
-  full-resolution frame nearest the request is decoded, encoded as JPEG at
-  the configured photo quality with `stb_image_write`, and written atomically
-  (creating parent directories).
+- **Stills**: a photo request is queued to the capture thread. A short burst
+  of consecutive full-resolution frames (up to six frames, around 200 ms) is
+  averaged to cancel sensor noise, then encoded as JPEG at the configured
+  photo quality with `stb_image_write` and written atomically (creating
+  parent directories).
 - **Video**: `AviWriter` writes a Motion JPEG AVI 1.0 file with one video
   stream, `00dc` chunks and an `idx1` index. Raw camera JPEG frames are
   reused when available; YUV frames are encoded at quality 85. The

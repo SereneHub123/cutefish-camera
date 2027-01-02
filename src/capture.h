@@ -116,6 +116,8 @@ private:
     void runV4l2();
     void onV4l2Frame(const uint8_t* data, size_t size, uint32_t sequence, bool wantPreview);
     bool hasCaptureRequests();
+    void accumulatePhotoFrame(const cutefish::ui::Bitmap& frame);
+    cutefish::ui::Bitmap averagedPhotoFrame() const;
     void fail(const std::string& message);
 
     void publishPreview(const cutefish::ui::Bitmap& bitmap, uint64_t sequence);
@@ -177,6 +179,15 @@ private:
     std::string m_activeThumbPath;
     bool m_thumbSaved = false;
     std::unique_ptr<class AviWriter> m_avi;
+
+    // Photo burst state owned by the capture thread: successive frames are
+    // summed channel by channel, then divided once the burst is done.
+    std::vector<std::string> m_photoBatch;
+    std::vector<uint16_t> m_photoAccum;
+    int m_photoWidth = 0;
+    int m_photoHeight = 0;
+    int m_photoFrames = 0;
+    std::chrono::steady_clock::time_point m_photoStart;
 };
 
 } // namespace cameraapp
