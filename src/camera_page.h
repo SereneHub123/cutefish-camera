@@ -54,7 +54,6 @@ public:
     // Header actions.
     void switchCamera();
     void retryCamera();
-    void openDemoCamera();
 
     bool isRecording() const { return m_recording; }
     bool isCountingDown() const { return m_countdownRemaining > 0; }
@@ -96,7 +95,7 @@ private:
     void onCaptureError(const std::string& path, const std::string& error);
     void onVideoSaved(const std::string& path);
     void onVideoError(const std::string& path, const std::string& error);
-    void showErrorState(const std::string& title, const std::string& body, bool demoAllowed);
+    void showErrorState(const std::string& title, const std::string& body);
 
     PageContext& m_context;
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);

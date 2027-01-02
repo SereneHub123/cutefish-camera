@@ -38,11 +38,11 @@ public:
         m_camera = addChild<ComboBox>();
         m_camera->setName("settings:camera");
         m_choices = context.cameras();
-        m_choices.push_back({"demo", "Demo camera", "synthetic", true});
         std::vector<std::string> names;
         for (const CameraInfo& camera : m_choices)
-            names.push_back(camera.path == "demo" ? std::string(tr("Demo camera")) : defaultCameraName(camera));
+            names.push_back(defaultCameraName(camera));
         m_camera->setItems(names);
+        m_camera->setEnabled(!m_choices.empty());
         const CameraInfo current = context.cameraToOpen();
         for (size_t i = 0; i < m_choices.size(); ++i) {
             if (m_choices[i].path == current.path) {

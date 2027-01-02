@@ -5,11 +5,11 @@
 #include "camera_window.h"
 #include "context.h"
 #include "icons.h"
-#include "library.h"
 
 #include "base/event_loop.h"
 #include "base/timer.h"
 #include "ui/application.h"
+#include "ui/button.h"
 #include "ui/combo_box.h"
 #include "ui/icon.h"
 #include "ui/image.h"
@@ -21,7 +21,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <string>
 #include <sys/stat.h>
@@ -72,41 +71,41 @@ PageContext::Paths testPaths(const std::string& name)
     return {dir.string() + "/camera.conf", dir.string() + "/captures", dir.string() + "/thumbs"};
 }
 
-std::vector<std::string> filesWithExtension(const std::string& folder, const std::string& extension)
+PageContext::CameraEnumerator noCameras()
 {
-    std::vector<std::string> result;
-    std::error_code ec;
-    for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
-        if (entry.is_regular_file(ec) && entry.path().extension() == extension)
-            result.push_back(entry.path().string());
-    }
-    return result;
+    return [] { return std::vector<CameraInfo>{}; };
 }
 
-bool startsWithJpeg(const std::string& path)
+PageContext::CameraEnumerator missingCamera()
 {
-    std::ifstream file(path, std::ios::binary);
-    unsigned char bytes[2] = {};
-    file.read(reinterpret_cast<char*>(bytes), 2);
-    return file.gcount() == 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+    return [] {
+        return std::vector<CameraInfo>{{"/dev/cutefish-camera-missing", "Test Camera", "usb"}};
+    };
 }
 
-void testLiveControlsAndFocusRelease()
+void testEmptyState()
 {
     ui::Theme::setCurrent(ui::Theme::dark());
     CameraWindow::Options options;
-    options.paths = testPaths("ui-controls");
-    options.demo = true;
+    options.paths = testPaths("ui-empty");
     options.restoresSize = false;
+    options.enumerateCameras = noCameras();
     CameraWindow window(options);
     window.show();
     ui::TestDriver driver(window.window(), driverFailed);
     driver.setActive(true);
     driver.setKeyboardFocus(true);
     driver.layout();
+    pump(60);
+    driver.layout();
 
-    CHECK(window.cameraPage()->isConnected());
-    CHECK(window.cameraPage()->currentCamera().demo);
+    CHECK(!window.cameraPage()->isConnected());
+    CHECK(!window.cameraPage()->isRecording());
+    CHECK(!window.cameraPage()->isCountingDown());
+    CHECK(!window.cameraPage()->isBusy());
+    CHECK(!window.cameraPage()->isVideoMode());
+    CHECK(window.context().cameras().empty());
+
     CHECK(driver.shows("camera:preview"));
     CHECK(driver.shows("camera:dock"));
     CHECK(driver.shows("camera:shutter"));
@@ -115,198 +114,98 @@ void testLiveControlsAndFocusRelease()
     CHECK(driver.shows("camera:timer"));
     CHECK(driver.shows("camera:recent"));
     CHECK(driver.shows("header:modes"));
-    CHECK(!driver.shows("camera:retry"));
+    CHECK(driver.shows("header:camera-settings"));
+    CHECK(driver.shows("camera:retry"));
+    CHECK(!driver.shows("camera:demo"));
+    CHECK(!driver.shows("header:camera-switch"));
+    CHECK(driver.showsText("No camera found"));
 
-    // Let a demo frame arrive, then render the window.
-    pump(250);
-    driver.layout();
+    ui::View* shutter = driver.find("camera:shutter");
+    CHECK(shutter && !shutter->isEnabled());
+    ui::View* mirror = driver.find("camera:mirror");
+    CHECK(mirror && !mirror->isEnabled());
+    ui::View* grid = driver.find("camera:grid");
+    CHECK(grid && !grid->isEnabled());
+    ui::View* timer = driver.find("camera:timer");
+    CHECK(timer && !timer->isEnabled());
+    ui::View* recent = driver.find("camera:recent");
+    CHECK(recent && recent->isEnabled());
+
+    // The window renders and follows the theme.
     const ui::Image frame = window.window().grab();
     CHECK(frame.width() == 860);
     CHECK(frame.height() == 640);
     CHECK(frame.pixel(430, 300).a == 255);
     CHECK(frame.pixel(430, 620).a == 255);
 
-    // Mirror: toolbar and setting stay in step.
-    CHECK(driver.click("camera:mirror"));
+    // Retrying with no camera leaves the empty state in place.
+    CHECK(driver.click("camera:retry"));
     driver.layout();
-    CHECK(window.context().mirrorPreview());
-    CHECK(driver.click("camera:mirror"));
+    pump(40);
     driver.layout();
-    CHECK(!window.context().mirrorPreview());
-
-    // Grid: off, on, off.
-    CHECK(driver.click("camera:grid"));
-    driver.layout();
-    CHECK(window.context().gridEnabled());
-    CHECK(driver.click("camera:grid"));
-    driver.layout();
-    CHECK(!window.context().gridEnabled());
-
-    // Timer cycles Off, 3 s, 10 s, Off.
-    CHECK(window.context().timerSeconds() == 0);
-    CHECK(driver.click("camera:timer"));
-    driver.layout();
-    CHECK(window.context().timerSeconds() == 3);
-    CHECK(driver.click("camera:timer"));
-    driver.layout();
-    CHECK(window.context().timerSeconds() == 10);
-    CHECK(driver.click("camera:timer"));
-    driver.layout();
-    CHECK(window.context().timerSeconds() == 0);
-
-    // Losing focus releases the camera; regaining it opens the demo again.
-    driver.setActive(false);
-    pump(60);
     CHECK(!window.cameraPage()->isConnected());
-    driver.setActive(true);
-    pump(60);
-    CHECK(window.cameraPage()->isConnected());
-    CHECK(ui::TestDriver::waitFor([&] { return window.cameraPage()->isConnected(); }, std::chrono::milliseconds(2000)));
+    CHECK(driver.shows("camera:retry"));
+    CHECK(!driver.shows("camera:demo"));
 
-    window.window().setContentView(nullptr);
-}
-
-void testPhotoCapture()
-{
-    ui::Theme::setCurrent(ui::Theme::light());
-    CameraWindow::Options options;
-    options.paths = testPaths("ui-photo");
-    options.demo = true;
-    options.restoresSize = false;
-    CameraWindow window(options);
-    window.show();
-    ui::TestDriver driver(window.window(), driverFailed);
-    driver.setActive(true);
-    driver.setKeyboardFocus(true);
-    driver.layout();
-    pump(150);
-
-    const std::string folder = window.context().cameraFolder();
-    CHECK(filesWithExtension(folder, ".jpg").empty());
-    CHECK(driver.click("camera:shutter"));
-    const bool saved = ui::TestDriver::waitFor(
-        [&] {
-            return !window.cameraPage()->isBusy() && !filesWithExtension(folder, ".jpg").empty();
-        },
-        std::chrono::milliseconds(4000));
-    CHECK(saved);
-    const std::vector<std::string> photos = filesWithExtension(folder, ".jpg");
-    CHECK(photos.size() == 1);
-    if (!photos.empty()) {
-        CHECK(startsWithJpeg(photos.front()));
-        std::error_code ec;
-        CHECK(std::filesystem::file_size(photos.front(), ec) > 1000);
-    }
-    driver.layout();
-    CHECK(driver.shows("camera:recent"));
-    pump(120);
-    driver.layout();
-    const ui::Image frame = window.window().grab();
-    CHECK(frame.width() == 860);
-
-    window.window().setContentView(nullptr);
-}
-
-void testVideoRecording()
-{
-    ui::Theme::setCurrent(ui::Theme::dark());
-    CameraWindow::Options options;
-    options.paths = testPaths("ui-video");
-    options.demo = true;
-    options.restoresSize = false;
-    CameraWindow window(options);
-    window.show();
-    ui::TestDriver driver(window.window(), driverFailed);
-    driver.setActive(true);
-    driver.setKeyboardFocus(true);
-    driver.layout();
-    pump(120);
-
+    // The mode switch still works before a camera is open.
     CHECK(driver.chooseSegment("header:modes", 1));
     driver.layout();
     CHECK(window.cameraPage()->isVideoMode());
-    CHECK(!window.cameraPage()->isRecording());
-
-    const std::string folder = window.context().cameraFolder();
-    CHECK(driver.click("camera:shutter"));
-    const bool started = ui::TestDriver::waitFor([&] { return window.cameraPage()->isRecording(); },
-                                                 std::chrono::milliseconds(2000));
-    CHECK(started);
-    driver.layout();
-    // The mode switch is locked while recording.
-    window.cameraPage()->setVideoMode(false);
-    CHECK(window.cameraPage()->isVideoMode());
-
-    pump(500);
-    CHECK(driver.click("camera:shutter"));
-    const bool finished = ui::TestDriver::waitFor(
-        [&] {
-            return !window.cameraPage()->isBusy() && !filesWithExtension(folder, ".avi").empty();
-        },
-        std::chrono::milliseconds(5000));
-    CHECK(finished);
-    const std::vector<std::string> videos = filesWithExtension(folder, ".avi");
-    CHECK(videos.size() == 1);
-    if (!videos.empty()) {
-        const std::vector<MediaItem> items = MediaLibrary::scan(folder, window.context().thumbnailDir());
-        CHECK(items.size() == 1);
-        if (!items.empty()) {
-            CHECK(items.front().video);
-            CHECK(items.front().durationSeconds > 0.1);
-            CHECK(!items.front().thumbPath.empty());
-        }
-    }
-    driver.layout();
     CHECK(driver.chooseSegment("header:modes", 0));
     driver.layout();
     CHECK(!window.cameraPage()->isVideoMode());
 
+    // Losing and regaining focus with no camera keeps the empty state.
+    driver.setActive(false);
+    pump(30);
+    CHECK(!window.cameraPage()->isConnected());
+    driver.setActive(true);
+    pump(40);
+    driver.layout();
+    CHECK(!window.cameraPage()->isConnected());
+    CHECK(driver.shows("camera:retry"));
+
     window.window().setContentView(nullptr);
 }
 
-void testCountdown()
+void testOpenFailure()
 {
-    ui::Theme::setCurrent(ui::Theme::dark());
+    ui::Theme::setCurrent(ui::Theme::light());
     CameraWindow::Options options;
-    options.paths = testPaths("ui-countdown");
-    options.demo = true;
+    options.paths = testPaths("ui-failure");
     options.restoresSize = false;
+    options.enumerateCameras = missingCamera();
     CameraWindow window(options);
     window.show();
     ui::TestDriver driver(window.window(), driverFailed);
     driver.setActive(true);
     driver.setKeyboardFocus(true);
     driver.layout();
-    pump(120);
-    const std::string folder = window.context().cameraFolder();
-
-    // Cancel a running countdown: no photo is taken.
-    window.context().setTimerSeconds(3);
-    window.context().settingsChanged.emit();
-    driver.layout();
-    CHECK(driver.click("camera:shutter"));
-    CHECK(window.cameraPage()->isCountingDown());
-    driver.layout();
-    CHECK(!driver.shows("camera:retry"));
-    pump(150);
-    CHECK(driver.click("camera:shutter"));
     pump(60);
-    CHECK(!window.cameraPage()->isCountingDown());
-    CHECK(!window.cameraPage()->isBusy());
-    CHECK(filesWithExtension(folder, ".jpg").empty());
+    driver.layout();
 
-    // Let a full 3 second countdown finish and take the photo.
-    CHECK(driver.click("camera:shutter"));
-    CHECK(window.cameraPage()->isCountingDown());
-    const bool saved = ui::TestDriver::waitFor(
-        [&] {
-            return !window.cameraPage()->isCountingDown() && !window.cameraPage()->isBusy() &&
-                   !filesWithExtension(folder, ".jpg").empty();
-        },
-        std::chrono::milliseconds(6000));
-    CHECK(saved);
-    CHECK(filesWithExtension(folder, ".jpg").size() == 1);
-    window.context().setTimerSeconds(0);
+    CHECK(window.context().cameras().size() == 1);
+    CHECK(!window.cameraPage()->isConnected());
+    CHECK(window.cameraPage()->currentCamera().path == "/dev/cutefish-camera-missing");
+    CHECK(driver.showsText("Can't open camera"));
+    CHECK(driver.shows("camera:retry"));
+    CHECK(!driver.shows("camera:demo"));
+    CHECK(driver.shows("header:camera-settings"));
+    // One camera is not enough for the switch button.
+    CHECK(!driver.shows("header:camera-switch"));
+
+    CHECK(driver.click("camera:retry"));
+    driver.layout();
+    pump(40);
+    driver.layout();
+    CHECK(!window.cameraPage()->isConnected());
+    CHECK(driver.showsText("Can't open camera"));
+    CHECK(driver.shows("camera:retry"));
+    CHECK(!driver.shows("camera:demo"));
+
+    const ui::Image frame = window.window().grab();
+    CHECK(frame.width() == 860);
+    CHECK(frame.height() == 640);
 
     window.window().setContentView(nullptr);
 }
@@ -316,8 +215,8 @@ void testSettingsDialog()
     ui::Theme::setCurrent(ui::Theme::dark());
     CameraWindow::Options options;
     options.paths = testPaths("ui-settings");
-    options.demo = true;
     options.restoresSize = false;
+    options.enumerateCameras = missingCamera();
     CameraWindow window(options);
     window.show();
     ui::TestDriver driver(window.window(), driverFailed);
@@ -327,63 +226,69 @@ void testSettingsDialog()
 
     CHECK(driver.click("header:camera-settings"));
     ui::Window* dialog = nullptr;
-    CHECK(ui::TestDriver::waitFor([&] {
-        dialog = driver.dialog();
-        return dialog != nullptr;
-    }, std::chrono::milliseconds(2000)));
+    CHECK(ui::TestDriver::waitFor(
+        [&] {
+            dialog = driver.dialog();
+            return dialog != nullptr;
+        },
+        std::chrono::milliseconds(2000)));
     if (dialog) {
         ui::TestDriver dialogDriver(*dialog, driverFailed);
         dialogDriver.layout();
         CHECK(dialogDriver.shows("settings:camera"));
         CHECK(dialogDriver.shows("settings:quality"));
         CHECK(dialogDriver.shows("settings:change-folder"));
+        CHECK(dialogDriver.shows("settings:open-folder"));
         CHECK(dialogDriver.shows("settings:done"));
-        // The camera combo lists the demo camera for this machine.
-        CHECK(dialogDriver.find<ui::ComboBox>("settings:camera") != nullptr);
+        CHECK(!dialogDriver.showsText("Demo camera"));
+        ui::ComboBox* combo = dialogDriver.find<ui::ComboBox>("settings:camera");
+        CHECK(combo != nullptr);
+        if (combo) {
+            CHECK(combo->isEnabled());
+            CHECK(dialogDriver.text("settings:camera") == "Test Camera");
+        }
         // Drag photo quality from 92% down: the setting follows without reopening.
         CHECK(dialogDriver.dragSlider("settings:quality", 0.8, 0.4));
         dialogDriver.layout();
         CHECK(window.context().photoQuality() < 92);
-        CHECK(window.cameraPage()->isConnected());
         CHECK(dialogDriver.click("settings:done"));
         CHECK(ui::TestDriver::waitFor([&] { return driver.dialog() == nullptr; }, std::chrono::milliseconds(2000)));
     }
 
     window.window().setContentView(nullptr);
-}
 
-void testEmptyStateOffersDemo()
-{
-    CameraWindow::Options options;
-    options.paths = testPaths("ui-empty");
-    options.demo = false;
-    options.restoresSize = false;
-    CameraWindow window(options);
-    window.show();
-    ui::TestDriver driver(window.window(), driverFailed);
-    driver.setActive(true);
-    driver.setKeyboardFocus(true);
-    driver.layout();
-
-    if (window.context().cameras().empty()) {
-        CHECK(!window.cameraPage()->isConnected());
-        CHECK(driver.shows("camera:retry"));
-        CHECK(driver.shows("camera:demo"));
-        CHECK(driver.shows("camera:shutter"));
-        CHECK(driver.showsText("No camera found"));
-        CHECK(driver.click("camera:demo"));
-        const bool connected = ui::TestDriver::waitFor(
-            [&] { return window.cameraPage()->isConnected() && window.cameraPage()->currentCamera().demo; },
-            std::chrono::milliseconds(2000));
-        CHECK(connected);
-        driver.layout();
-        CHECK(!driver.shows("camera:retry"));
-    } else {
-        // A machine with a real camera: the page opens it instead.
-        CHECK(window.cameraPage()->isConnected());
+    // Without any camera the camera picker is shown but cannot be changed.
+    CameraWindow::Options emptyOptions;
+    emptyOptions.paths = testPaths("ui-settings-empty");
+    emptyOptions.restoresSize = false;
+    emptyOptions.enumerateCameras = noCameras();
+    CameraWindow emptyWindow(emptyOptions);
+    emptyWindow.show();
+    ui::TestDriver emptyDriver(emptyWindow.window(), driverFailed);
+    emptyDriver.setActive(true);
+    emptyDriver.setKeyboardFocus(true);
+    emptyDriver.layout();
+    CHECK(emptyDriver.click("header:camera-settings"));
+    ui::Window* emptyDialog = nullptr;
+    CHECK(ui::TestDriver::waitFor(
+        [&] {
+            emptyDialog = emptyDriver.dialog();
+            return emptyDialog != nullptr;
+        },
+        std::chrono::milliseconds(2000)));
+    if (emptyDialog) {
+        ui::TestDriver dialogDriver(*emptyDialog, driverFailed);
+        dialogDriver.layout();
+        CHECK(dialogDriver.shows("settings:camera"));
+        ui::ComboBox* combo = dialogDriver.find<ui::ComboBox>("settings:camera");
+        CHECK(combo != nullptr);
+        if (combo)
+            CHECK(!combo->isEnabled());
+        CHECK(dialogDriver.click("settings:done"));
+        CHECK(ui::TestDriver::waitFor([&] { return emptyDriver.dialog() == nullptr; },
+                                      std::chrono::milliseconds(2000)));
     }
-
-    window.window().setContentView(nullptr);
+    emptyWindow.window().setContentView(nullptr);
 }
 
 struct TestCase
@@ -433,12 +338,9 @@ int main(int argc, char** argv)
         ui::Icon::registerGlyph(std::string(name), std::string(svg));
 
     const TestCase tests[] = {
-        {"ui/live-controls-focus", testLiveControlsAndFocusRelease},
-        {"ui/photo", testPhotoCapture},
-        {"ui/video", testVideoRecording},
-        {"ui/countdown", testCountdown},
+        {"ui/empty-state", testEmptyState},
+        {"ui/open-failure", testOpenFailure},
         {"ui/settings-dialog", testSettingsDialog},
-        {"ui/empty-state", testEmptyStateOffersDemo},
     };
 
     for (const TestCase& test : tests) {

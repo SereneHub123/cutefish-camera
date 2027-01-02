@@ -20,16 +20,15 @@ there is none yet, the captures folder.
 - Mirror preview: flips the preview only; saved photos and videos stay as the
   camera saw them.
 - Grid lines over the viewfinder.
-- Switch camera between the detected V4L2 capture devices and the demo camera
-  with the header button (shown when there is more than one choice).
+- Switch camera between the detected V4L2 capture devices with the header
+  button (shown when there is more than one camera).
 - Recent-capture thumbnail in the dock. Clicking it opens the newest capture
   with the desktop's handler (Cutefish Preview or Video Player); with no
   captures yet it opens the captures folder. A toast after a capture offers
   an Open button as well.
-- Demo camera fallback: when no webcam is available or one cannot be opened,
-  the empty state offers Try Again and Open Demo Camera. The demo is a
-  synthetic animated scene (a dusk lake with drifting clouds and a shimmering
-  sun) that supports photos and recordings like a real device.
+- Empty state: when no webcam is available or one cannot be opened, the
+  viewfinder explains what to check and offers a Try Again button. The camera
+  is also rescanned when the window regains focus.
 - Small Camera Settings dialog, opened from the gear button: choose the
   camera, the capture folder and photo quality (60 to 100, default 92).
 - Remembers the selected camera, mirror, grid, timer, capture folder and photo
@@ -41,7 +40,7 @@ there is none yet, the captures folder.
 | --- | --- |
 | ![Camera in dark mode](docs/screenshot.png) | ![Camera in light mode](docs/screenshot-light.png) |
 
-![Empty state](docs/screenshot-empty.png)
+The screenshots show the empty state on a machine without a webcam.
 
 ## Dependencies
 
@@ -99,7 +98,6 @@ Settings keys used in `camera.conf`: `Storage/Folder`, `Storage/PhotoQuality`,
 
 | Flag | Effect |
 | --- | --- |
-| `--demo` | Start with the demo camera selected and open |
 | `--version` | Print the version (1.0.0) and exit |
 | `--help` | Print usage and exit |
 
@@ -124,9 +122,8 @@ recent-capture button.
 
 - **Capture session** (`src/capture.*`): `CaptureSession` opens a V4L2 device
   with `mmap` buffers (four buffers) and runs a capture thread around a `poll`
-  loop, or runs the synthetic demo feed at 15 fps. The V4L2 path negotiates
-  MJPEG/JPEG first, then YUYV, UYVY or YVYU, and enumerates only nodes that
-  can capture and stream a supported format.
+  loop. It negotiates MJPEG/JPEG first, then YUYV, UYVY or YVYU, and
+  enumerates only nodes that can capture and stream a supported format.
 - **Preview path**: MJPEG frames are decoded once by the toolkit and drawn
   scaled by the `ImageView`; packed YUV frames are converted directly.
   Preview frames are published at most 15 times a second (every camera frame
@@ -141,7 +138,7 @@ recent-capture button.
   (creating parent directories).
 - **Video**: `AviWriter` writes a Motion JPEG AVI 1.0 file with one video
   stream, `00dc` chunks and an `idx1` index. Raw camera JPEG frames are
-  reused when available; YUV and demo frames are encoded at quality 85. The
+  reused when available; YUV frames are encoded at quality 85. The
   first frame of a recording becomes its thumbnail. Stopping joins the
   writer, patches the sizes and emits the saved path.
 - **Threading**: photo paths, record start/stop requests, mirror state and

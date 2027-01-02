@@ -194,24 +194,16 @@ public:
             if (onRetry)
                 onRetry();
         };
-        m_demo = addChild<Button>(tr("Open Demo Camera"));
-        m_demo->setName("camera:demo");
-        m_demo->onClicked = [this] {
-            if (onDemo)
-                onDemo();
-        };
     }
 
-    void setMessage(const std::string& title, const std::string& body, bool demoAllowed)
+    void setMessage(const std::string& title, const std::string& body)
     {
         m_title->setText(title);
         m_body->setText(body);
-        m_demo->setVisible(demoAllowed);
         requestLayout();
     }
 
     std::function<void()> onRetry;
-    std::function<void()> onDemo;
 
 protected:
     void layout() override
@@ -223,8 +215,6 @@ protected:
         const double titleHeight = m_title->sizeHint().height;
         const double bodyHeight = m_body->heightForWidth(bodyWidth);
         const SizeF retrySize = m_retry->sizeHint();
-        const SizeF demoSize = m_demo->isVisible() ? m_demo->sizeHint() : SizeF{};
-        const double gap = m_demo->isVisible() ? 10.0 : 0.0;
         const double total = iconSide + 14 + titleHeight + 8 + bodyHeight + 20 + 32;
         double y = std::max(16.0, (h - total) / 2 - 2);
 
@@ -235,12 +225,8 @@ protected:
         m_body->setGeometry({(w - bodyWidth) / 2, y, bodyWidth, bodyHeight});
         y += bodyHeight + 20;
 
-        const double buttonsWidth = retrySize.width + gap + demoSize.width;
-        double x = (w - buttonsWidth) / 2;
-        m_retry->setGeometry({x, y, retrySize.width, std::max(32.0, retrySize.height)});
-        x += retrySize.width + gap;
-        if (m_demo->isVisible())
-            m_demo->setGeometry({x, y, demoSize.width, std::max(32.0, demoSize.height)});
+        m_retry->setGeometry({style::centred(w, retrySize.width), y, retrySize.width,
+                              std::max(32.0, retrySize.height)});
     }
 
     void paint(Painter& painter) override
@@ -258,7 +244,6 @@ private:
     Label* m_title;
     Label* m_body;
     Button* m_retry;
-    Button* m_demo;
 };
 
 } // namespace
@@ -286,10 +271,6 @@ public:
         m_empty->onRetry = [this] {
             if (onRetry)
                 onRetry();
-        };
-        m_empty->onDemo = [this] {
-            if (onDemo)
-                onDemo();
         };
 
         m_recBadge = addChild<PillBadge>("REC 00:00", true, style::red());
@@ -343,7 +324,7 @@ public:
         requestPaint();
     }
 
-    void showEmpty(const std::string& title, const std::string& body, bool demoAllowed)
+    void showEmpty(const std::string& title, const std::string& body)
     {
         m_connected = false;
         m_image->setVisible(false);
@@ -353,7 +334,7 @@ public:
         m_countdownLabel->setVisible(false);
         m_countdownHint->setVisible(false);
         m_flash->setVisible(false);
-        m_empty->setMessage(title, body, demoAllowed);
+        m_empty->setMessage(title, body);
         m_empty->setVisible(true);
         requestLayout();
         requestPaint();
@@ -405,7 +386,6 @@ public:
     }
 
     std::function<void()> onRetry;
-    std::function<void()> onDemo;
 
 protected:
     void layout() override
@@ -505,7 +485,6 @@ CameraPage::CameraPage(PageContext& context)
     setName("page:camera");
     m_preview = addChild<PreviewCard>(m_context);
     m_preview->onRetry = [this] { retryCamera(); };
-    m_preview->onDemo = [this] { openDemoCamera(); };
 
     m_dock = addChild<ControlDock>(&m_context.window());
     m_dock->recent->onClicked = [this] { openRecent(); };
@@ -540,8 +519,7 @@ CameraPage::CameraPage(PageContext& context)
     updateToolbarFromSettings();
     refreshRecent();
     m_preview->showEmpty(tr("No camera found"),
-                         tr("Connect a camera to take photos and videos. If one is already connected, it may be in use by another app."),
-                         true);
+                         tr("Connect a camera to take photos and videos. If one is already connected, it may be in use by another app."));
     updateControls();
 }
 
@@ -589,9 +567,7 @@ std::vector<HeaderAction> CameraPage::headerActions()
 
 std::vector<CameraInfo> CameraPage::cameraChoices() const
 {
-    std::vector<CameraInfo> choices = m_context.cameras();
-    choices.push_back({"demo", "Demo camera", "synthetic", true});
-    return choices;
+    return m_context.cameras();
 }
 
 void CameraPage::activated()
@@ -599,13 +575,10 @@ void CameraPage::activated()
     refreshRecent();
     updateToolbarFromSettings();
     // Already running, or busy saving: the focus returning to the window
-    // must not restart the camera under an active capture. When the demo is
-    // showing or nothing was found, look for a camera plugged in meanwhile.
-    if (m_connected || m_recording || m_countdownRemaining > 0 || m_photoPending || m_videoStopping) {
-        if (m_connected && m_current.demo && !isBusy())
-            m_context.refreshCameras();
+    // must not restart the camera under an active capture. Otherwise look
+    // for a camera that was plugged in meanwhile.
+    if (m_connected || m_recording || m_countdownRemaining > 0 || m_photoPending || m_videoStopping)
         return;
-    }
     m_context.refreshCameras();
     openCurrentCamera();
 }
@@ -640,14 +613,6 @@ void CameraPage::openCurrentCamera()
     openCamera(m_context.cameraToOpen());
 }
 
-void CameraPage::openDemoCamera()
-{
-    if (isBusy())
-        return;
-    m_context.setSelectedCamera("demo");
-    openCamera({"demo", "Demo camera", "synthetic", true});
-}
-
 void CameraPage::openCamera(const CameraInfo& camera)
 {
     closeCamera();
@@ -660,7 +625,7 @@ void CameraPage::openCamera(const CameraInfo& camera)
         m_connected = false;
         m_preview->showEmpty(
             tr("No camera found"),
-            tr("Connect a camera to take photos and videos. If one is already connected, it may be in use by another app."), true);
+            tr("Connect a camera to take photos and videos. If one is already connected, it may be in use by another app."));
         updateControls();
         return;
     }
@@ -703,11 +668,11 @@ void CameraPage::openCamera(const CameraInfo& camera)
     if (!m_session->open(camera, options, &error)) {
         m_connected = false;
         m_preview->setGridEnabled(false);
-        const std::string title = camera.demo ? tr("Demo camera unavailable") : tr("Can't open camera");
+        const std::string title = tr("Can't open camera");
         std::string body = error.empty() ? std::string(tr("The camera could not be started.")) : error;
         body += "\n";
         body += tr("Check the connection and try again.");
-        showErrorState(title, body, !camera.demo);
+        showErrorState(title, body);
         return;
     }
 
@@ -749,11 +714,11 @@ void CameraPage::closeCamera()
     updateControls();
 }
 
-void CameraPage::showErrorState(const std::string& title, const std::string& body, bool demoAllowed)
+void CameraPage::showErrorState(const std::string& title, const std::string& body)
 {
     m_photoPending = false;
     m_videoStopping = false;
-    m_preview->showEmpty(title, body, demoAllowed);
+    m_preview->showEmpty(title, body);
     updateControls();
 }
 
@@ -1022,7 +987,7 @@ void CameraPage::onError(const std::string& message)
     m_dock->shutter->setRecording(false);
     if (wasRecording)
         m_context.libraryChanged.emit();
-    showErrorState(tr("Camera disconnected"), message + "\n" + tr("Reconnect the camera and try again."), !m_current.demo);
+    showErrorState(tr("Camera disconnected"), message + "\n" + tr("Reconnect the camera and try again."));
 }
 
 void CameraPage::onPhotoSaved(const std::string& path)

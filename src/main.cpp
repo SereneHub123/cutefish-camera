@@ -25,7 +25,6 @@ int main(int argc, char** argv)
     parser.setApplicationVersion(CUTEFISH_CAMERA_VERSION);
     parser.addHelpOption();
     parser.addVersionOption();
-    parser.addOption({"demo", "Start with the built-in demo camera"});
     parser.process(argc, argv);
 
     ui::Application app(argc, argv);
@@ -50,9 +49,7 @@ int main(int argc, char** argv)
         application.publishInstance(bus);
     }
 
-    cameraapp::CameraWindow::Options options;
-    options.demo = parser.isSet("demo");
-    cameraapp::CameraWindow window(std::move(options));
+    cameraapp::CameraWindow window;
     auto activate = application.activateRequested.connect([&window](const std::string& token) { window.activate(token); });
     auto quit = application.quitRequested.connect([&app] { app.quit(); });
     window.show();

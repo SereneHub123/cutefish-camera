@@ -84,9 +84,7 @@ CameraWindow::CameraWindow(Options options)
     if (options.restoresSize)
         m_window->setRestoresSize("Main");
 
-    m_context = std::make_unique<PageContext>(*m_window, std::move(options.paths));
-    if (options.demo)
-        m_context->setSelectedCamera("demo");
+    m_context = std::make_unique<PageContext>(*m_window, std::move(options.paths), std::move(options.enumerateCameras));
     m_context->openPath = [this](const std::string& path) { openPath(path); };
     m_context->openSettings = [this] { openSettings(); };
     m_context->openAbout = [this] { openAbout(); };
@@ -333,7 +331,7 @@ void CameraWindow::buildMainMenu()
                 m_page->switchCamera();
         });
         capture->setItemKeyEquivalent(row, "c", NoModifier);
-        capture->setItemEnabled(row, context().cameras().size() + 1 > 1 && !busy);
+        capture->setItemEnabled(row, context().cameras().size() > 1 && !busy);
         row = capture->addItem(tr("Camera Settings…"), [this] { openSettings(); });
         capture->setItemKeyEquivalent(row, ",", ctrl);
         capture->setItemEnabled(row, !(recording || counting));

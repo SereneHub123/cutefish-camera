@@ -33,10 +33,10 @@ public:
     struct Options
     {
         PageContext::Paths paths = PageContext::defaultPaths();
-        // Start with the built-in demo camera instead of a real one.
-        bool demo = false;
         // Off in tests, which use their own folders.
         bool restoresSize = true;
+        // Replaces the V4L2 camera scan in tests.
+        PageContext::CameraEnumerator enumerateCameras;
     };
 
     CameraWindow();

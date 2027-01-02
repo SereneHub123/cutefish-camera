@@ -21,13 +21,12 @@
 
 namespace cameraapp {
 
-// A camera the app can open: a V4L2 capture node or the built-in demo feed.
+// A camera the app can open: a V4L2 capture node.
 struct CameraInfo
 {
-    std::string path; // /dev/videoN, or "demo"
+    std::string path; // /dev/videoN
     std::string name; // the card's name
     std::string bus;  // the bus_info V4L2 reports
-    bool demo = false;
 };
 
 // Enumerates /dev/video* nodes that can capture video in a format we read.
@@ -40,9 +39,8 @@ struct SessionInfo
     int width = 0;
     int height = 0;
     double fps = 30;
-    std::string format; // "MJPG", "YUYV", "DEMO"
+    std::string format; // "MJPG", "YUYV"
     std::string deviceName;
-    bool demo = false;
     std::string summary() const;
 };
 
@@ -64,9 +62,9 @@ struct PreviewFrame
     uint64_t sequence = 0;
 };
 
-// A running camera: opens a V4L2 device or the demo scene, captures frames
-// on a thread of its own, publishes preview frames to the event loop, and
-// writes stills (JPEG) and recordings (Motion JPEG AVI) on request.
+// A running camera: opens a V4L2 device, captures frames on a thread of its
+// own, publishes preview frames to the event loop, and writes stills (JPEG)
+// and recordings (Motion JPEG AVI) on request.
 class CaptureSession
 {
 public:
@@ -116,7 +114,6 @@ private:
     bool openV4l2(const CameraInfo& camera, std::string* error);
     void releaseDevice();
     void runV4l2();
-    void runDemo();
     void onV4l2Frame(const uint8_t* data, size_t size, uint32_t sequence, bool wantPreview);
     bool hasCaptureRequests();
     void fail(const std::string& message);

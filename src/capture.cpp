@@ -33,9 +33,6 @@ namespace {
 
 constexpr int kPreviewMaxWidth = 1024;
 constexpr int kPreviewMaxHeight = 576;
-constexpr int kDemoFps = 15;
-constexpr int kDemoPreviewWidth = 1024;
-constexpr int kDemoPreviewHeight = 576;
 // The preview is published at 15 frames a second, which is smooth for a
 // viewfinder and leaves the camera's frames for an active photo or
 // recording untouched.
@@ -186,8 +183,6 @@ std::string basenameOf(const std::string& path)
 
 std::string defaultCameraName(const CameraInfo& camera)
 {
-    if (camera.demo)
-        return "Demo camera";
     if (!camera.name.empty())
         return camera.name;
     return "Camera";
@@ -239,7 +234,7 @@ std::vector<CameraInfo> enumerateCameras()
             seenBuses.push_back(bus);
         if (name.empty())
             name = "Camera " + node.substr(5);
-        cameras.push_back({path, name, bus, false});
+        cameras.push_back({path, name, bus});
     }
     return cameras;
 }
@@ -301,19 +296,6 @@ bool CaptureSession::open(const CameraInfo& camera, SessionOptions options, std:
     m_avi.reset();
     m_recycleFrames.clear();
     m_lastPreview = {};
-
-    if (camera.demo) {
-        m_info = {};
-        m_info.width = 1280;
-        m_info.height = 720;
-        m_info.fps = kDemoFps;
-        m_info.format = "DEMO";
-        m_info.deviceName = "Demo camera";
-        m_info.demo = true;
-        m_open.store(true);
-        m_thread = std::thread([this] { runDemo(); });
-        return true;
-    }
 
     std::string failure;
     if (!openV4l2(camera, &failure)) {
@@ -508,7 +490,6 @@ bool CaptureSession::openV4l2(const CameraInfo& camera, std::string* error)
     m_info.fps = fps;
     m_info.format = fourccName(m_pixelFormat);
     m_info.deviceName = name;
-    m_info.demo = false;
     return true;
 }
 
@@ -723,29 +704,6 @@ void CaptureSession::runV4l2()
     finishActiveRecording();
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     ioctl(fd, VIDIOC_STREAMOFF, &type);
-}
-
-void CaptureSession::runDemo()
-{
-    uint64_t frameIndex = 0;
-    auto next = std::chrono::steady_clock::now();
-    const auto period = std::chrono::microseconds(1000000 / kDemoFps);
-    while (!m_stop.load()) {
-        const uint64_t index = frameIndex++;
-        // The preview is rendered at its own size; the full frame is only
-        // rendered when a photo or a video needs it.
-        Bitmap preview = makeDemoFrame(index, kDemoPreviewWidth, kDemoPreviewHeight);
-        if (!preview.isNull())
-            publishPreview(preview, index + 1);
-        handleCaptures([&] { return makeDemoFrame(index, m_info.width, m_info.height); }, {});
-        next += period;
-        const auto now = std::chrono::steady_clock::now();
-        if (next < now)
-            next = now;
-        while (!m_stop.load() && std::chrono::steady_clock::now() < next)
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    finishActiveRecording();
 }
 
 void CaptureSession::finishActiveRecording(const std::string& failure)

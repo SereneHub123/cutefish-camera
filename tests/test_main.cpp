@@ -6,8 +6,6 @@
 #include "imageops.h"
 #include "library.h"
 
-#include "base/event_loop.h"
-#include "ui/application.h"
 #include "ui/bitmap.h"
 
 #include <algorithm>
@@ -35,8 +33,6 @@ namespace {
 int g_checks = 0;
 int g_failures = 0;
 std::filesystem::path g_tempRoot;
-int g_argc = 0;
-char** g_argv = nullptr;
 
 void reportFailure(const char* file, int line, const std::string& message)
 {
@@ -124,6 +120,24 @@ std::string tagAt(const std::string& bytes, size_t offset)
     if (offset + 4 > bytes.size())
         return {};
     return bytes.substr(offset, 4);
+}
+
+cutefish::ui::Bitmap testBitmap(int width, int height)
+{
+    using cutefish::ui::Bitmap;
+    Bitmap bitmap(width, height, Bitmap::Format::Argb32Premultiplied);
+    if (bitmap.isNull())
+        return bitmap;
+    for (int y = 0; y < height; ++y) {
+        uint32_t* row = reinterpret_cast<uint32_t*>(bitmap.scanLine(y));
+        for (int x = 0; x < width; ++x) {
+            const int r = (x * 255) / std::max(1, width - 1);
+            const int g = (y * 255) / std::max(1, height - 1);
+            const int b = ((x + y) * 255) / std::max(1, width + height - 2);
+            row[x] = 0xFF000000u | (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
+        }
+    }
+    return bitmap;
 }
 
 constexpr uint32_t kYuyv = 0x56595559u;
@@ -268,54 +282,13 @@ void testImageopsYuv()
 }
 
 // ---------------------------------------------------------------------------
-// 2. imageops: the synthetic demo camera frame.
-
-void testImageopsDemo()
-{
-    using cutefish::ui::Bitmap;
-
-    const Bitmap frame0 = cameraapp::makeDemoFrame(0, 320, 180);
-    CHECK(!frame0.isNull());
-    CHECK_EQ(frame0.width(), 320);
-    CHECK_EQ(frame0.height(), 180);
-    CHECK(frame0.format() == Bitmap::Format::Argb32Premultiplied);
-
-    const Bitmap frame5 = cameraapp::makeDemoFrame(5, 320, 180);
-    CHECK(!frame5.isNull());
-    CHECK_EQ(frame5.width(), 320);
-    CHECK_EQ(frame5.height(), 180);
-
-    if (frame0.isNull() || frame5.isNull())
-        return;
-
-    bool opaque = true;
-    size_t differing = 0;
-    for (int y = 0; y < 180; ++y) {
-        const uint32_t* row0 = reinterpret_cast<const uint32_t*>(frame0.constScanLine(y));
-        const uint32_t* row5 = reinterpret_cast<const uint32_t*>(frame5.constScanLine(y));
-        for (int x = 0; x < 320; ++x) {
-            if ((row0[x] >> 24) != 0xFF || (row5[x] >> 24) != 0xFF)
-                opaque = false;
-            if (row0[x] != row5[x])
-                ++differing;
-        }
-    }
-    CHECK(opaque);
-    CHECK(differing > 0);
-
-    // Invalid sizes return null.
-    CHECK(cameraapp::makeDemoFrame(0, 0, 180).isNull());
-    CHECK(cameraapp::makeDemoFrame(0, 320, 0).isNull());
-}
-
-// ---------------------------------------------------------------------------
-// 3. imageops: JPEG encoding, trimming, file writing and junk handling.
+// 2. imageops: JPEG encoding, trimming, file writing and junk handling.
 
 void testImageopsJpeg()
 {
-    const cutefish::ui::Bitmap demo = cameraapp::makeDemoFrame(0, 320, 180);
-    CHECK(!demo.isNull());
-    const std::string jpeg = cameraapp::encodeJpeg(demo, 85);
+    const cutefish::ui::Bitmap image = testBitmap(320, 180);
+    CHECK(!image.isNull());
+    const std::string jpeg = cameraapp::encodeJpeg(image, 85);
     CHECK(jpeg.size() > 1000);
     CHECK(cameraapp::isJpeg(jpeg));
     if (jpeg.size() >= 4) {
@@ -573,7 +546,7 @@ void testLibraryFiles()
     const std::string jpgPath = scanDir + "/" + jpgName;
     const std::string aviPath = scanDir + "/" + aviName;
     const std::string txtPath = scanDir + "/notes.txt";
-    const std::string jpeg = cameraapp::encodeJpeg(cameraapp::makeDemoFrame(0, 160, 90), 80);
+    const std::string jpeg = cameraapp::encodeJpeg(testBitmap(160, 90), 80);
     CHECK(!jpeg.empty());
     CHECK(cameraapp::writeFile(jpgPath, jpeg));
     CHECK(cameraapp::writeFile(txtPath, "ignored"));
@@ -645,162 +618,35 @@ void testLibraryFiles()
 }
 
 // ---------------------------------------------------------------------------
-// 6. CaptureSession with the demo camera on the headless application loop.
+// 6. CaptureSession: a missing device fails cleanly and leaves the session closed.
 
-void testCaptureSessionDemo()
+void testCaptureErrors()
 {
-    using namespace std::chrono_literals;
-    using cutefish::ui::Application;
+    CHECK_STREQ(cameraapp::defaultCameraName({"", "", ""}), "Camera");
+    CHECK_STREQ(cameraapp::defaultCameraName({"/dev/video0", "HP TrueVision HD", "usb"}), "HP TrueVision HD");
 
-    Application app(g_argc, g_argv, Application::Platform::Headless);
-    cutefish::base::EventLoop& loop = app.loop();
-
-    const std::string dir = tempFile("capture");
-    const std::string thumbDir = dir + "/thumbnails";
-    ensureDir(dir);
-    ensureDir(thumbDir);
-    const std::string photoPath = dir + "/photo.jpg";
-    const std::string videoPath = dir + "/video.avi";
-    const std::string videoThumbPath = thumbDir + "/video.avi.jpg";
+    cameraapp::SessionInfo info;
+    info.width = 1280;
+    info.height = 720;
+    info.fps = 30;
+    CHECK(info.summary().find("1280") == 0);
+    CHECK(info.summary().find("30 fps") != std::string::npos);
+    CHECK_STREQ(cameraapp::SessionInfo{}.summary(), "");
 
     cameraapp::CaptureSession session;
-    int frameCount = 0;
-    std::shared_ptr<const cameraapp::PreviewFrame> firstFrame;
-    bool photoSaved = false;
-    bool videoSaved = false;
-    std::string photoSavedPath;
-    std::string videoSavedPath;
-    std::string sessionError;
-    std::string captureError;
-    std::string videoError;
-
-    session.onFrame = [&](const std::shared_ptr<const cameraapp::PreviewFrame>& frame) {
-        if (frame) {
-            ++frameCount;
-            if (!firstFrame)
-                firstFrame = frame;
-        }
-    };
-    session.onError = [&](const std::string& message) { sessionError = message; };
-    session.onPhotoSaved = [&](const std::string& path) {
-        photoSaved = true;
-        photoSavedPath = path;
-    };
-    session.onVideoSaved = [&](const std::string& path) {
-        videoSaved = true;
-        videoSavedPath = path;
-    };
-    session.onCaptureError = [&](const std::string& path, const std::string& message) {
-        captureError = path + ": " + message;
-    };
-    session.onVideoError = [&](const std::string& path, const std::string& message) {
-        videoError = path + ": " + message;
-    };
-
     cameraapp::SessionOptions options;
-    options.thumbnailDir = thumbDir;
-    std::string openError;
-    const cameraapp::CameraInfo camera{"demo", "Demo camera", "synthetic", true};
-    const bool opened = session.open(camera, options, &openError);
-    CHECK(opened);
-    CHECK_STREQ(openError, "");
-    if (!opened)
-        return;
-    CHECK(session.isOpen());
-    CHECK(session.info().demo);
-    CHECK_STREQ(session.info().format, "DEMO");
-
-    bool finished = false;
-    int phase = 0;
-    std::string failureReason;
-    std::chrono::steady_clock::time_point phaseStart = std::chrono::steady_clock::now();
-
-    auto finish = [&]() {
-        if (finished)
-            return;
-        finished = true;
-        session.close();
-        app.quit();
-    };
-
-    auto poll = [&]() {
-        const auto now = std::chrono::steady_clock::now();
-        if (!sessionError.empty() || !captureError.empty() || !videoError.empty()) {
-            finish();
-            return;
-        }
-        if (phase == 0) {
-            if (frameCount > 0) {
-                session.requestPhoto(photoPath);
-                session.startRecording(videoPath);
-                phaseStart = now;
-                phase = 1;
-            } else if (now - phaseStart > 2000ms) {
-                failureReason = "no preview frame arrived within 2 seconds";
-                finish();
-            }
-        } else if (phase == 1) {
-            if (now - phaseStart >= 400ms) {
-                session.stopRecording();
-                phaseStart = now;
-                phase = 2;
-            }
-        } else if (phase == 2) {
-            if (photoSaved && videoSaved) {
-                finish();
-            } else if (now - phaseStart > 5000ms) {
-                failureReason = "photo and video saved callbacks did not both arrive within 5 seconds";
-                finish();
-            }
-        }
-    };
-
-    loop.startTimer(20ms, true, poll);
-    loop.startTimer(10s, false, [&] {
-        if (!finished)
-            failureReason = "guard timer expired";
-        finish();
-    });
-    loop.run();
-
-    if (!finished) {
-        failureReason = "event loop returned before the capture test finished";
-        session.close();
-    }
-
-    CHECK_STREQ(failureReason, "");
-    CHECK_STREQ(sessionError, "");
-    CHECK_STREQ(captureError, "");
-    CHECK_STREQ(videoError, "");
-    CHECK_EQ(frameCount > 0, true);
-    CHECK(firstFrame != nullptr);
-    if (firstFrame) {
-        CHECK(firstFrame->width > 0);
-        CHECK(firstFrame->height > 0);
-        CHECK(!firstFrame->pixels.empty());
-        CHECK_EQ(firstFrame->pixels.size(), size_t(firstFrame->width) * size_t(firstFrame->height));
-        CHECK(firstFrame->sequence > 0);
-    }
-
-    CHECK(photoSaved);
-    CHECK_STREQ(photoSavedPath, photoPath);
-    CHECK(videoSaved);
-    CHECK_STREQ(videoSavedPath, videoPath);
+    std::string error;
+    const cameraapp::CameraInfo missing{"/dev/cutefish-camera-missing", "Missing camera", "usb"};
+    CHECK(!session.open(missing, options, &error));
+    CHECK(!session.isOpen());
     CHECK(!session.isRecording());
-
-    CHECK(std::filesystem::exists(photoPath));
-    if (std::filesystem::exists(photoPath)) {
-        const std::string photoBytes = readFileBytes(photoPath);
-        CHECK(photoBytes.size() > 4);
-        if (photoBytes.size() > 1) {
-            CHECK_EQ(int(static_cast<unsigned char>(photoBytes[0])), 0xFF);
-            CHECK_EQ(int(static_cast<unsigned char>(photoBytes[1])), 0xD8);
-        }
-    }
-    CHECK(std::filesystem::exists(videoPath));
-    CHECK(std::filesystem::exists(videoThumbPath));
-    if (std::filesystem::exists(videoPath))
-        CHECK(cameraapp::MediaLibrary::aviDuration(videoPath) > 0.0);
+    CHECK(error.find("Cannot open the camera") != std::string::npos);
+    session.close();
+    CHECK(!session.isOpen());
+    error.clear();
+    CHECK(!session.open(cameraapp::CameraInfo{}, options, &error));
+    CHECK(!session.isOpen());
+    CHECK(!error.empty());
 }
 
 struct TestCase
@@ -811,11 +657,8 @@ struct TestCase
 
 } // namespace
 
-int main(int argc, char** argv)
+int main()
 {
-    g_argc = argc;
-    g_argv = argv;
-
     std::error_code ec;
     std::filesystem::path base = std::filesystem::temp_directory_path(ec);
     if (ec)
@@ -852,12 +695,11 @@ int main(int argc, char** argv)
 
     const TestCase tests[] = {
         {"imageops/yuv", testImageopsYuv},
-        {"imageops/demo-frame", testImageopsDemo},
         {"imageops/jpeg", testImageopsJpeg},
         {"aviwriter/layout", testAviWriter},
         {"library/formatting", testLibraryFormatting},
         {"library/files", testLibraryFiles},
-        {"capture/demo-session", testCaptureSessionDemo},
+        {"capture/errors", testCaptureErrors},
     };
 
     for (const TestCase& test : tests) {

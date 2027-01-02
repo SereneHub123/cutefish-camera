@@ -19,10 +19,11 @@ PageContext::Paths PageContext::defaultPaths()
     return paths;
 }
 
-PageContext::PageContext(cutefish::ui::Window& window, Paths paths)
+PageContext::PageContext(cutefish::ui::Window& window, Paths paths, CameraEnumerator enumerator)
     : m_window(window)
     , m_paths(std::move(paths))
     , m_settings(m_paths.config)
+    , m_cameraEnumerator(std::move(enumerator))
 {
     std::error_code ec;
     if (!m_paths.config.empty())
@@ -131,15 +132,13 @@ void PageContext::setPhotoQuality(int quality)
 
 void PageContext::refreshCameras()
 {
-    m_cameras = enumerateCameras();
+    m_cameras = m_cameraEnumerator ? m_cameraEnumerator() : enumerateCameras();
     camerasChanged.emit();
 }
 
 CameraInfo PageContext::cameraToOpen() const
 {
     const std::string selected = selectedCamera();
-    if (selected == "demo")
-        return {"demo", "Demo camera", "synthetic", true};
     if (!selected.empty()) {
         for (const CameraInfo& camera : m_cameras) {
             if (camera.path == selected)

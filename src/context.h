@@ -34,7 +34,10 @@ public:
         std::string thumbnails;
     };
 
-    explicit PageContext(cutefish::ui::Window& window, Paths paths = defaultPaths());
+    // The camera scan may be replaced, as tests do to run without hardware.
+    using CameraEnumerator = std::function<std::vector<CameraInfo>()>;
+    explicit PageContext(cutefish::ui::Window& window, Paths paths = defaultPaths(),
+                         CameraEnumerator enumerator = {});
     ~PageContext();
 
     PageContext(const PageContext&) = delete;
@@ -54,7 +57,7 @@ public:
     void setCameraFolder(const std::string& folder);
     std::string thumbnailDir() const { return m_paths.thumbnails; }
 
-    // "demo" for the demo camera, a /dev/videoN path, or empty for the first.
+    // A /dev/videoN path, or empty for the first.
     std::string selectedCamera() const;
     void setSelectedCamera(const std::string& path);
 
@@ -72,8 +75,7 @@ public:
     const std::vector<CameraInfo>& cameras() const { return m_cameras; }
     void refreshCameras();
     // The camera the app should open: the saved one when it is still
-    // present (or the demo camera), otherwise the first real camera. Empty
-    // when there is none.
+    // present, otherwise the first camera. Empty when there is none.
     CameraInfo cameraToOpen() const;
 
     // The header buttons or their enabled state need to be read again.
@@ -99,6 +101,7 @@ private:
     cutefish::ui::Window& m_window;
     Paths m_paths;
     cutefish::base::Settings m_settings;
+    CameraEnumerator m_cameraEnumerator;
     std::vector<CameraInfo> m_cameras;
 };
 

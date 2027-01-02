@@ -30,10 +30,6 @@ bool writeFile(const std::string& path, std::string_view bytes);
 bool isJpeg(std::string_view bytes);
 std::string_view trimJpeg(std::string_view bytes);
 
-// A frame of the synthetic demo camera: a dusk lake with drifting clouds
-// and a shimmering sun, animated from the frame number.
-cutefish::ui::Bitmap makeDemoFrame(uint64_t frameIndex, int width, int height);
-
 // The MIME type / human format of a V4L2 fourcc, such as "MJPG" or "YUYV".
 std::string fourccName(uint32_t fourcc);
 
